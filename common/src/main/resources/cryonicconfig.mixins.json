@@ -4,11 +4,9 @@
   "compatibilityLevel": "JAVA_17",
   "minVersion": "0.8",
   "client": [
-    "client.ClientPlayNetworkHandlerMixin",
-    "client.MainMixin"
+    "client.ClientPlayNetworkHandlerMixin"
   ],
   "mixins": [
-    "server.MainMixin"
   ],
   "injectors": {
     "defaultRequire": 1
