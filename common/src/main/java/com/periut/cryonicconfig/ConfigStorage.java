@@ -8,7 +8,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Player;
 
 public class ConfigStorage {
-    private final Map<String, Object> configData = new HashMap<>();
+    final Map<String, Object> configData = new HashMap<>();
     private final String modId; // Store the mod_id
 
     // Constructor that requires mod_id
@@ -24,90 +24,82 @@ public class ConfigStorage {
 
     // Setters
     public void setInt(String key, int value) {
-        configData.put(key, value);
-        UtilityCryonicConfig.save();
+        set(key, value);
     }
 
     public void setDouble(String key, double value) {
-        configData.put(key, value);
-        UtilityCryonicConfig.save();
+        set(key, value);
     }
 
     public void setString(String key, String value) {
-        configData.put(key, value);
-        UtilityCryonicConfig.save();
+        set(key, value);
     }
 
     public void setBoolean(String key, boolean value) {
-        configData.put(key, value);
-        UtilityCryonicConfig.save();
+        set(key, value);
     }
 
-    // Getters with default values, using SERVER_CONFIG if available
-    public int getInt(String key, int defaultValue) {
-        if (UtilityCryonicConfig.SERVER_CONFIG.containsKey(modId) && UtilityCryonicConfig.SERVER_CONFIG.get(modId).configData.containsKey(key)) {
-            return UtilityCryonicConfig.SERVER_CONFIG.get(modId).getIntDirect(key, defaultValue);
+    // Locked because mod loaders initialise mods in parallel and save() walks every config.
+    private void set(String key, Object value) {
+        synchronized (UtilityCryonicConfig.class) {
+            configData.put(key, value);
+            UtilityCryonicConfig.save();
         }
-        return getIntDirect(key, defaultValue);
+    }
+
+    // Getters with default values, using SERVER_CONFIG if available.
+    // Values synced from a server arrive as text, so they are parsed as whatever type is asked for.
+    public int getInt(String key, int defaultValue) {
+        Object value = get(key, defaultValue);
+        if (value instanceof Number n) return n.intValue();
+        if (value instanceof String s) {
+            try {
+                return (int) Double.parseDouble(s);
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return defaultValue;
     }
 
     public double getDouble(String key, double defaultValue) {
-        if (UtilityCryonicConfig.SERVER_CONFIG.containsKey(modId) && UtilityCryonicConfig.SERVER_CONFIG.get(modId).configData.containsKey(key)) {
-            return UtilityCryonicConfig.SERVER_CONFIG.get(modId).getDoubleDirect(key, defaultValue);
+        Object value = get(key, defaultValue);
+        if (value instanceof Number n) return n.doubleValue();
+        if (value instanceof String s) {
+            try {
+                return Double.parseDouble(s);
+            } catch (NumberFormatException ignored) {
+            }
         }
-        return getDoubleDirect(key, defaultValue);
+        return defaultValue;
     }
 
     public String getString(String key, String defaultValue) {
-        if (UtilityCryonicConfig.SERVER_CONFIG.containsKey(modId) && UtilityCryonicConfig.SERVER_CONFIG.get(modId).configData.containsKey(key)) {
-            return UtilityCryonicConfig.SERVER_CONFIG.get(modId).getStringDirect(key, defaultValue);
-        }
-        return getStringDirect(key, defaultValue);
+        return get(key, defaultValue) instanceof String s ? s : defaultValue;
     }
 
     public boolean getBoolean(String key, boolean defaultValue) {
-        if (UtilityCryonicConfig.SERVER_CONFIG.containsKey(modId) && UtilityCryonicConfig.SERVER_CONFIG.get(modId).configData.containsKey(key)) {
-            return UtilityCryonicConfig.SERVER_CONFIG.get(modId).getBooleanDirect(key, defaultValue);
+        Object value = get(key, defaultValue);
+        if (value instanceof Boolean b) return b;
+        if (value instanceof String s && (s.equalsIgnoreCase("true") || s.equalsIgnoreCase("false"))) {
+            return Boolean.parseBoolean(s);
         }
-        return getBooleanDirect(key, defaultValue);
+        return defaultValue;
     }
 
-    // Direct retrieval methods (bypass checking SERVER_CONFIG)
-    private int getIntDirect(String key, int defaultValue) {
-        if (!configData.containsKey(key)) {
-            setInt(key, defaultValue);
+    private Object get(String key, Object defaultValue) {
+        ConfigStorage server = UtilityCryonicConfig.SERVER_CONFIG.get(modId);
+        if (server != null && server.configData.containsKey(key)) {
+            return server.configData.get(key);
         }
-        return configData.getOrDefault(key, defaultValue) instanceof Number
-                ? ((Number) configData.get(key)).intValue() : defaultValue;
-    }
-
-    private double getDoubleDirect(String key, double defaultValue) {
         if (!configData.containsKey(key)) {
-            setDouble(key, defaultValue);
+            set(key, defaultValue);
         }
-        return configData.getOrDefault(key, defaultValue) instanceof Number
-                ? ((Number) configData.get(key)).doubleValue() : defaultValue;
-    }
-
-    private String getStringDirect(String key, String defaultValue) {
-        if (!configData.containsKey(key)) {
-            setString(key, defaultValue);
-        }
-        return configData.getOrDefault(key, defaultValue) instanceof String
-                ? (String) configData.get(key) : defaultValue;
-    }
-
-    private boolean getBooleanDirect(String key, boolean defaultValue) {
-        if (!configData.containsKey(key)) {
-            setBoolean(key, defaultValue);
-        }
-        return configData.getOrDefault(key, defaultValue) instanceof Boolean
-                ? (Boolean) configData.get(key) : defaultValue;
+        return configData.get(key);
     }
 
     // Save data to a given JSON file
     public void saveToFile(String filePath) {
-        try (Writer writer = new FileWriter(filePath)) {
+        try (Writer writer = Files.newBufferedWriter(Paths.get(filePath))) {
             Gson gson = new GsonBuilder().setPrettyPrinting().create();
             gson.toJson(configData, writer);
         } catch (IOException e) {
@@ -117,17 +109,9 @@ public class ConfigStorage {
 
     // Load data from a given JSON file
     public void loadFromFile(String filePath) {
-        File configFile = new File(filePath);
-        if (!configFile.exists()) return; // If file doesn't exist, no need to load
-
-        try (Reader reader = Files.newBufferedReader(configFile.toPath())) {
-            Gson gson = new Gson();
-            Map<String, Object> loadedData = gson.fromJson(reader, HashMap.class);
-            if (loadedData != null) {
-                configData.putAll(loadedData);
-            }
-        } catch (IOException e) {
-            e.printStackTrace();
+        Map<?, ?> loadedData = UtilityCryonicConfig.readJson(Paths.get(filePath));
+        if (loadedData != null) {
+            loadedData.forEach((key, value) -> configData.put((String) key, value));
         }
     }
 
