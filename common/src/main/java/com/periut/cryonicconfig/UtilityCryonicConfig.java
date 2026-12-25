@@ -12,10 +12,12 @@ public final class UtilityCryonicConfig {
     public static final HashMap<String, ConfigStorage> SERVER_CONFIG = new HashMap<>();
     public static final HashMap<String, ConfigStorage> LOCAL_CONFIG = new HashMap<>();
 
+    private static final Gson GSON = new Gson();
+
     // Minecraft's config directory
     private static String dir;
 
-    public static void init(String dir) {
+    public static synchronized void init(String dir) {
         UtilityCryonicConfig.dir = dir + "/config"; // Ensure configs are stored inside "config/"
         File configDir = new File(UtilityCryonicConfig.dir);
 
@@ -24,35 +26,47 @@ public final class UtilityCryonicConfig {
             configDir.mkdirs();
         }
 
-        File mainConfigFile = new File(configDir, "cryonicconfig.json");
-
-        if (mainConfigFile.exists()) {
-            // Load existing mappings of mod IDs to config file names (not full paths!)
-            try (Reader reader = Files.newBufferedReader(mainConfigFile.toPath())) {
-                Gson gson = new Gson();
-                Map<String, String> configMappings = gson.fromJson(reader, HashMap.class);
-
-                if (configMappings != null) {
-                    for (Map.Entry<String, String> entry : configMappings.entrySet()) {
-                        String modId = entry.getKey();
-                        String configFileName = entry.getValue();         // e.g. "my_mod.json"
-                        String fullPath = UtilityCryonicConfig.dir + "/" + configFileName;
-
-                        // Create a ConfigStorage that actually loads the data
-                        ConfigStorage configStorage = new ConfigStorage(modId);
-                        configStorage.loadFromFile(fullPath);
-
-                        LOCAL_CONFIG.put(modId, configStorage);
-                    }
-
-                }
-            } catch (IOException e) {
-                e.printStackTrace();
-            }
+        // Existing mappings of mod IDs to config file names (not full paths!)
+        Map<?, ?> configMappings = readJson(new File(configDir, "cryonicconfig.json").toPath());
+        if (configMappings != null) {
+            configMappings.forEach((modId, fileName) ->
+                    LOCAL_CONFIG.put((String) modId, new ConfigStorage((String) modId, UtilityCryonicConfig.dir + "/" + fileName)));
         }
     }
 
-    public static void save() {
+    // Initialises on first use, so configs work no matter how early a mod asks for them.
+    private static void ensureInit() {
+        if (dir == null) {
+            init(System.getProperty("user.dir"));
+        }
+    }
+
+    static synchronized ConfigStorage local(String modId) {
+        ensureInit();
+        return LOCAL_CONFIG.computeIfAbsent(modId, id -> new ConfigStorage(id, dir + "/" + id + ".json"));
+    }
+
+    // Returns null if the file is missing or unreadable. A file that does not parse is copied aside first,
+    // because the next save() would otherwise overwrite the user's edits with defaults.
+    static Map<?, ?> readJson(Path path) {
+        if (!Files.exists(path)) return null;
+
+        try (Reader reader = Files.newBufferedReader(path)) {
+            return GSON.fromJson(reader, HashMap.class);
+        } catch (IOException | RuntimeException e) {
+            Path backup = path.resolveSibling(path.getFileName() + ".broken");
+            System.err.println("[cryonicconfig] Could not read " + path + ", using defaults. Copy kept at " + backup + ": " + e);
+            try {
+                Files.copy(path, backup, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException copyFailure) {
+                copyFailure.printStackTrace();
+            }
+            return null;
+        }
+    }
+
+    public static synchronized void save() {
+        ensureInit();
         Gson gson = new GsonBuilder().setPrettyPrinting().create();
         Map<String, String> configMappings = new HashMap<>();
 
@@ -70,7 +84,7 @@ public final class UtilityCryonicConfig {
         }
 
         // Save the cryonicconfig.json which maps mod IDs to filenames
-        try (Writer writer = new FileWriter(UtilityCryonicConfig.dir + "/cryonicconfig.json")) {
+        try (Writer writer = Files.newBufferedWriter(Paths.get(UtilityCryonicConfig.dir, "cryonicconfig.json"))) {
             gson.toJson(configMappings, writer);
         } catch (IOException e) {
             e.printStackTrace();
@@ -78,22 +92,7 @@ public final class UtilityCryonicConfig {
     }
 
     // Called when a sync message is received
-    public static void handleSyncMessage(String mod_id, String key, String value) {
-        ConfigStorage serverConfig = SERVER_CONFIG.computeIfAbsent(mod_id, k -> new ConfigStorage(mod_id));
-
-        // Determine the value type and store it
-        if (value.equalsIgnoreCase("true") || value.equalsIgnoreCase("false")) {
-            serverConfig.setBoolean(key, Boolean.parseBoolean(value));
-        } else {
-            try {
-                if (value.contains(".")) {
-                    serverConfig.setDouble(key, Double.parseDouble(value));
-                } else {
-                    serverConfig.setInt(key, Integer.parseInt(value));
-                }
-            } catch (NumberFormatException e) {
-                serverConfig.setString(key, value);
-            }
-        }
+    public static synchronized void handleSyncMessage(String mod_id, String key, String value) {
+        SERVER_CONFIG.computeIfAbsent(mod_id, ConfigStorage::new).configData.put(key, value);
     }
 }

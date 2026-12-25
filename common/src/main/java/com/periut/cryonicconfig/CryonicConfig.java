@@ -1,10 +1,8 @@
 package com.periut.cryonicconfig;
 
-import static com.periut.cryonicconfig.UtilityCryonicConfig.LOCAL_CONFIG;
-import static com.periut.cryonicconfig.UtilityCryonicConfig.SERVER_CONFIG;
-
 public class CryonicConfig {
+    // Always the local config: its getters already prefer any value the server has synced.
     public static ConfigStorage getConfig(String mod_id) {
-        return SERVER_CONFIG.getOrDefault(mod_id, LOCAL_CONFIG.computeIfAbsent(mod_id, k -> new ConfigStorage(mod_id)));
+        return UtilityCryonicConfig.local(mod_id);
     }
 }
