@@ -74,6 +74,6 @@ jobs:
 
           version-type: release
 
-          loaders: forge
+          loaders: forge neoforge
 
           game-version-filter: releases # Defaults to selecting the latest compatible version of Minecraft, using the tag from the fabric.mod.json
