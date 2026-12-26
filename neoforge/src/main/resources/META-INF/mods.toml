@@ -16,6 +16,7 @@ logoFile = "assets/cryonicconfig/logo.png"
 [[dependencies.cryonicconfig]]
 modId = "neoforge"
 type = "required"
+mandatory = true
 versionRange = "[0,)"
 ordering = "NONE"
 side = "BOTH"
@@ -23,7 +24,8 @@ side = "BOTH"
 [[dependencies.cryonicconfig]]
 modId = "minecraft"
 type = "required"
-versionRange = "[1.20,1.20.4]"
+mandatory = true
+versionRange = "[1.20.2,1.20.4]"
 ordering = "NONE"
 side = "BOTH"
 
